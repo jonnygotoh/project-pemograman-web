@@ -112,11 +112,21 @@ class AuthController extends Controller
             'password' => 'required',
         ]);
 
-        $admin = Admin::where('username', $request->username)
-        ->where('password', $request->password)
-        ->first();
+        $admin = Admin::where('username', $request->username)->first();
 
-        if (!$admin) {
+        $passwordOk = false;
+        if ($admin) {
+            if ($this->isBcryptHash((string) $admin->password)) {
+                $passwordOk = Hash::check($request->password, $admin->password);
+            } elseif (hash_equals((string) $admin->password, (string) $request->password)) {
+                // Migrasi otomatis password lama (plaintext) ke bcrypt saat login berhasil
+                $passwordOk = true;
+                $admin->password = Hash::make($request->password);
+                $admin->save();
+            }
+        }
+
+        if (!$admin || !$passwordOk) {
             return back()
                 ->with('error', 'Username atau password salah')
                 ->withInput();
