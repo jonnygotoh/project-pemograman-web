@@ -11,6 +11,10 @@ class PembayaranController extends Controller
 {
     public function store(Request $request)
     {
+        if (!session()->has('auth_user')) {
+            return redirect()->route('login.choose');
+        }
+
         // A. LOGIKA SEMINAR
         if ($request->has('seminar_id')) {
             \App\Models\PendaftaranSeminar::create([
@@ -43,10 +47,10 @@ class PembayaranController extends Controller
             return redirect()->back()->with('error', 'File yang diunggah bukan gambar yang valid!');
         }
 
-        // 4. Proses Simpan
-        $filename = time() . '_' . $file->getClientOriginalName();
+        // 4. Proses Simpan (disk privat: tidak bisa diakses langsung lewat URL publik)
+        $filename = time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $file->getClientOriginalName());
         
-        if ($file->storeAs('bukti_bayar', $filename, 'public')) {
+        if ($file->storeAs('bukti_bayar', $filename, 'local')) {
             PembayaranSertifikasi::create([
                 'user_id'        => session('auth_user')['id'],
                 'user_type'      => session('auth_user')['role'],
@@ -67,7 +71,7 @@ class PembayaranController extends Controller
                         ->firstOrFail();
 
         if ($pembayaran->bukti_bayar) {
-            Storage::disk('public')->delete('bukti_bayar/' . $pembayaran->bukti_bayar);
+            Storage::disk('local')->delete('bukti_bayar/' . $pembayaran->bukti_bayar);
         }
         
         $pembayaran->delete();
@@ -76,12 +80,22 @@ class PembayaranController extends Controller
 
     public function viewBuktiBayar($filename)
     {
+        $filename = basename($filename);
         $path = 'bukti_bayar/' . $filename;
-        
-        if (!Storage::disk('public')->exists($path)) {
+
+        $pembayaran = PembayaranSertifikasi::where('bukti_bayar', $filename)->first();
+        $authUser = session('auth_user');
+        $isAdmin = session()->has('admin_id');
+        $isOwner = $authUser && $pembayaran && (int) $pembayaran->user_id === (int) $authUser['id'];
+
+        if (!$pembayaran || (!$isAdmin && !$isOwner)) {
+            abort(403, 'Anda tidak memiliki akses ke file ini.');
+        }
+
+        if (!Storage::disk('local')->exists($path)) {
             abort(404, 'File tidak ditemukan');
         }
 
-        return response()->file(Storage::disk('public')->path($path));
+        return response()->file(Storage::disk('local')->path($path));
     }
 }
